@@ -1,0 +1,10 @@
+Legacy (handle based) ION userspace ABI headers, exported by msm-4.9's
+headers_install (include/uapi/linux/ion.h and msm_ion.h, unmodified).
+
+gralloc and gpu_tonemapper use this ABI (ION_IOC_FREE/IMPORT/MAP/CUSTOM,
+ion_fd_data, ion_handle_data, ion_flush_data, ION_SECURE). msm-4.14 and later
+export the 4.12+ ION ABI under the same names, so building against those
+kernel headers fails. The Pixel 3 msm-4.14 port (CONFIG_ION_LEGACY_ABI)
+still serves the legacy ioctls, so these modules use these copies, which
+come first in their include path (include_dirs precede header_libs). With
+an msm-4.9 kernel the copies match the kernel's own headers.

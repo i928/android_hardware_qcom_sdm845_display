@@ -13,6 +13,7 @@ cc_library_shared {
     name: "libgpu_tonemapper",
     vendor: true,
 
+    include_dirs: ["hardware/qcom/sdm845/display/legacy_ion"],
     header_libs: [
         "display_headers",
         "qti_kernel_headers",
