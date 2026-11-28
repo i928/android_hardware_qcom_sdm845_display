@@ -34,6 +34,10 @@
 #include <utils/utils.h>
 #include <stdarg.h>
 #include <sys/mman.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
 
 #include <map>
 #include <string>
@@ -296,6 +300,28 @@ HWC2::Error HWCDisplayPrimary::Validate(uint32_t *out_num_types, uint32_t *out_n
   return status;
 }
 
+// HDR high brightness mode. This used to go through the
+// hardware.google.light@1.0 HAL, whose setHbm() only writes this node; write
+// it directly so the light HAL can be the AIDL one.
+static constexpr const char *kHbmNode = "/sys/class/backlight/panel0-backlight/hbm_mode";
+
+bool HWCDisplayPrimary::SetHbmNode(bool on) {
+  int fd = open(kHbmNode, O_WRONLY | O_CLOEXEC);
+  if (fd < 0) {
+    DLOGE("open %s failed: %s", kHbmNode, strerror(errno));
+    return false;
+  }
+  bool ok = write(fd, on ? "1" : "0", 1) == 1;
+  if (!ok) {
+    DLOGE("write %s failed: %s", kHbmNode, strerror(errno));
+  }
+  close(fd);
+  if (ok) {
+    DLOGI("Set HBM to %d", on);
+  }
+  return ok;
+}
+
 HWC2::Error HWCDisplayPrimary::Present(int32_t *out_retire_fence) {
   auto status = HWC2::Error::None;
   if (display_paused_) {
@@ -316,31 +342,23 @@ HWC2::Error HWCDisplayPrimary::Present(int32_t *out_retire_fence) {
     }
   }
 
-  if (CC_UNLIKELY(!has_init_light_server_)) {
-    using ILight = ::hardware::google::light::V1_0::ILight;
-    vendor_ILight_ = ILight::getService();
-    if (vendor_ILight_ != nullptr) {
-      vendor_ILight_->setHbm(false);
-    } else {
-      DLOGE("failed to get vendor light service");
-    }
-
+  if (CC_UNLIKELY(!has_init_hbm_)) {
     uint32_t panel_x, panel_y;
     GetPanelResolution(&panel_x, &panel_y);
     hbm_threshold_px_ = float(panel_x * panel_y) * hbm_threshold_pct_;
     DLOGI("Configure hbm_threshold_px_ to %f", hbm_threshold_px_);
 
-    has_init_light_server_ = true;
+    has_init_hbm_ = true;
   }
 
+  // Write on each change only. Don't probe the node once at init: the first
+  // frame comes before init.hardware.rc chowns hbm_mode to system. hbm_mode is
+  // 0 at boot, matching high_brightness_mode_'s initial value. A failed write
+  // is logged once per change, not retried every frame.
   const bool enable_hbm(hdr_largest_layer_px_ > hbm_threshold_px_);
-  if (high_brightness_mode_ != enable_hbm && vendor_ILight_ != nullptr) {
-    using ::android::hardware::light::V2_0::Status;
-    if (Status::SUCCESS == vendor_ILight_->setHbm(enable_hbm)) {
-      high_brightness_mode_ = enable_hbm;
-    } else {
-      DLOGE("failed to setHbm to %d", enable_hbm);
-    }
+  if (high_brightness_mode_ != enable_hbm) {
+    SetHbmNode(enable_hbm);
+    high_brightness_mode_ = enable_hbm;
   }
 
   CloseFd(&output_buffer_.acquire_fence_fd);
